@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Web SQLite Playground</title>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #1a1a2e; color: #e0e0e0; height: 100vh; display: flex; flex-direction: column; }
+header { background: #16213e; padding: 12px 24px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #0f3460; }
+header h1 { font-size: 18px; font-weight: 600; }
+header h1 span { color: #e94560; }
+#status { font-size: 13px; padding: 4px 12px; border-radius: 12px; background: #333; }
+#status.ready { background: #1a6b3c; color: #8bc34a; }
+#status.error { background: #6b1a1a; color: #ff6b6b; }
+.container { display: flex; flex: 1; overflow: hidden; }
+.sidebar { width: 260px; min-width: 260px; background: #16213e; border-right: 1px solid #0f3460; overflow-y: auto; padding: 12px; }
+.sidebar h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .5px; color: #888; margin-bottom: 8px; }
+.sidebar h3 { font-size: 13px; margin: 8px 0 2px; cursor: pointer; user-select: none; display: flex; align-items: center; gap: 4px; }
+.sidebar h3:hover { color: #e94560; }
+.sidebar h3 .arrow { display: inline-block; transition: transform .15s; font-size: 10px; }
+.sidebar h3 .arrow.collapsed { transform: rotate(-90deg); }
+.hidden { display: none; }
+.schema-table { margin-left: 12px; font-size: 12px; line-height: 1.6; color: #aaa; }
+.schema-table .col-pk { color: #ffd700; }
+.schema-table .col-fk { color: #64b5f6; }
+.schema-table .col-type { color: #81c784; }
+.main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+.editor-area { padding: 16px 20px 12px; }
+#sql-editor { width: 100%; min-height: 120px; background: #0f0f23; color: #e0e0e0; border: 1px solid #0f3460; border-radius: 6px; padding: 12px; font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace; font-size: 14px; line-height: 1.5; resize: vertical; tab-size: 2; }
+#sql-editor:focus { outline: none; border-color: #e94560; }
+.toolbar { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.btn { padding: 7px 18px; border: none; border-radius: 5px; font-size: 13px; cursor: pointer; font-weight: 500; transition: background .15s; }
+.btn-run { background: #e94560; color: #fff; }
+.btn-run:hover { background: #d63851; }
+.btn-clear { background: #333; color: #ccc; }
+.btn-clear:hover { background: #444; }
+.btn-example { background: #0f3460; color: #90caf9; font-size: 12px; padding: 4px 12px; border-radius: 4px; }
+.btn-example:hover { background: #1a4a7a; }
+.toolbar-label { font-size: 12px; color: #888; margin-left: 4px; }
+.results-area { flex: 1; overflow: auto; padding: 0 20px 16px; }
+#result-info { font-size: 13px; color: #888; margin-bottom: 8px; }
+#error-display { background: #2d1a1a; border: 1px solid #6b2a2a; border-radius: 6px; padding: 12px; color: #ff6b6b; font-family: monospace; font-size: 13px; white-space: pre-wrap; display: none; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+thead th { background: #16213e; color: #90caf9; padding: 8px 12px; text-align: left; font-weight: 600; white-space: nowrap; border-bottom: 2px solid #0f3460; position: sticky; top: 0; }
+tbody td { padding: 6px 12px; border-bottom: 1px solid #0f3460; white-space: nowrap; }
+tbody tr:hover { background: #1a2744; }
+tbody tr:nth-child(even) { background: #111a30; }
+tbody tr:nth-child(even):hover { background: #1a2744; }
+td.null-val { color: #666; font-style: italic; }
+.loading-overlay { position: fixed; inset: 0; background: #1a1a2e; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 16px; z-index: 1000; }
+.loading-overlay.hidden { display: none; }
+.spinner { width: 36px; height: 36px; border: 3px solid #0f3460; border-top-color: #e94560; border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.loading-overlay p { color: #888; font-size: 14px; }
+</style>
+</head>
+<body>
+
+<div class="loading-overlay" id="loading">
+  <div class="spinner"></div>
+  <p>Cargando SQLite WASM...</p>
+</div>
+
+<header>
+  <h1>web-<span>qlite</span></h1>
+  <span id="status">Conectando...</span>
+</header>
+
+<div class="container">
+  <aside class="sidebar" id="sidebar">
+    <h2>Esquema</h2>
+    <div id="schema-tree"></div>
+  </aside>
+
+  <div class="main">
+    <div class="editor-area">
+      <textarea id="sql-editor" placeholder="Escribe tu consulta SQL aquí..." spellcheck="false">SELECT e.name AS empleado, d.name AS departamento, e.salary
+FROM employees e
+JOIN departments d ON e.department_id = d.id
+ORDER BY e.salary DESC
+LIMIT 10</textarea>
+      <div class="toolbar">
+        <button class="btn btn-run" id="btn-run">▶ Run</button>
+        <button class="btn btn-clear" id="btn-clear">✕ Clear</button>
+        <span class="toolbar-label">Ejemplos:</span>
+        <button class="btn btn-example" data-sql="SELECT e.name AS empleado, d.name AS departamento, e.salary FROM employees e JOIN departments d ON e.department_id = d.id ORDER BY e.salary DESC">JOIN</button>
+        <button class="btn btn-example" data-sql="SELECT e.name AS empleado, d.name AS departamento, e.salary FROM employees e LEFT JOIN departments d ON e.department_id = d.id">LEFT JOIN</button>
+        <button class="btn btn-example" data-sql="SELECT d.name AS departamento, COUNT(e.id) AS empleados, ROUND(AVG(e.salary), 0) AS salario_promedio FROM departments d LEFT JOIN employees e ON e.department_id = d.id GROUP BY d.id, d.name">GROUP BY</button>
+        <button class="btn btn-example" data-sql="SELECT name, 'Employee' AS tipo FROM employees UNION SELECT name, 'Customer' FROM customers ORDER BY name">UNION</button>
+        <button class="btn btn-example" data-sql="SELECT c.name AS cliente, COUNT(o.id) AS ordenes, ROUND(SUM(o.total), 2) AS total_gastado FROM customers c JOIN orders o ON o.customer_id = c.id GROUP BY c.id, c.name HAVING total_gastado > 1000 ORDER BY total_gastado DESC">HAVING</button>
+        <button class="btn btn-example" data-sql="SELECT name, salary FROM employees WHERE salary > (SELECT AVG(salary) FROM employees)">Subquery</button>
+      </div>
+    </div>
+
+    <div class="results-area">
+      <div id="result-info"></div>
+      <div id="error-display"></div>
+      <div id="results-table"></div>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+import sqlite3InitModule from 'https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.53.0-build1/dist/index.mjs';
+
+const schemaDef = [
+  { name: 'departments', cols: [
+    { name: 'id', type: 'INTEGER', pk: true },
+    { name: 'name', type: 'TEXT' },
+    { name: 'location', type: 'TEXT' }
+  ]},
+  { name: 'employees', cols: [
+    { name: 'id', type: 'INTEGER', pk: true },
+    { name: 'name', type: 'TEXT' },
+    { name: 'department_id', type: 'INTEGER', fk: 'departments.id' },
+    { name: 'salary', type: 'REAL' },
+    { name: 'hire_date', type: 'TEXT' }
+  ]},
+  { name: 'customers', cols: [
+    { name: 'id', type: 'INTEGER', pk: true },
+    { name: 'name', type: 'TEXT' },
+    { name: 'city', type: 'TEXT' }
+  ]},
+  { name: 'orders', cols: [
+    { name: 'id', type: 'INTEGER', pk: true },
+    { name: 'customer_id', type: 'INTEGER', fk: 'customers.id' },
+    { name: 'employee_id', type: 'INTEGER', fk: 'employees.id' },
+    { name: 'order_date', type: 'TEXT' },
+    { name: 'total', type: 'REAL' }
+  ]},
+  { name: 'products', cols: [
+    { name: 'id', type: 'INTEGER', pk: true },
+    { name: 'name', type: 'TEXT' },
+    { name: 'category', type: 'TEXT' },
+    { name: 'price', type: 'REAL' }
+  ]},
+  { name: 'order_items', cols: [
+    { name: 'order_id', type: 'INTEGER', fk: 'orders.id' },
+    { name: 'product_id', type: 'INTEGER', fk: 'products.id' },
+    { name: 'quantity', type: 'INTEGER' }
+  ]}
+];
+
+const ddl = `
+CREATE TABLE departments (id INTEGER PRIMARY KEY, name TEXT, location TEXT);
+INSERT INTO departments VALUES (1, 'Engineering', 'New York');
+INSERT INTO departments VALUES (2, 'Sales', 'Los Angeles');
+INSERT INTO departments VALUES (3, 'Marketing', 'Chicago');
+INSERT INTO departments VALUES (4, 'HR', 'Boston');
+INSERT INTO departments VALUES (5, 'Finance', 'New York');
+INSERT INTO departments VALUES (6, 'IT Support', 'Austin');
+
+CREATE TABLE employees (id INTEGER PRIMARY KEY, name TEXT, department_id INTEGER REFERENCES departments(id), salary REAL, hire_date TEXT);
+INSERT INTO employees VALUES (1, 'Alice', 1, 85000, '2020-03-15');
+INSERT INTO employees VALUES (2, 'Bob', 2, 72000, '2019-07-22');
+INSERT INTO employees VALUES (3, 'Charlie', 1, 95000, '2021-01-10');
+INSERT INTO employees VALUES (4, 'Diana', 3, 68000, '2022-05-03');
+INSERT INTO employees VALUES (5, 'Eve', 2, 78000, '2020-11-19');
+INSERT INTO employees VALUES (6, 'Frank', 4, 55000, '2023-02-28');
+INSERT INTO employees VALUES (7, 'Grace', 1, 110000, '2018-09-01');
+INSERT INTO employees VALUES (8, 'Henry', 5, 92000, '2019-04-12');
+INSERT INTO employees VALUES (9, 'Irene', 3, 64000, '2021-08-05');
+INSERT INTO employees VALUES (10, 'Jack', NULL, 70000, '2022-12-01');
+INSERT INTO employees VALUES (11, 'Karen', 5, 88000, '2020-06-30');
+INSERT INTO employees VALUES (12, 'Leo', 2, 95000, '2017-10-05');
+
+CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, city TEXT);
+INSERT INTO customers VALUES (1, 'Acme Corp', 'New York');
+INSERT INTO customers VALUES (2, 'Beta Inc', 'Los Angeles');
+INSERT INTO customers VALUES (3, 'Gamma LLC', 'Chicago');
+INSERT INTO customers VALUES (4, 'Delta Co', 'Houston');
+INSERT INTO customers VALUES (5, 'Epsilon Ltd', 'Phoenix');
+INSERT INTO customers VALUES (6, 'Zeta Corp', 'Boston');
+INSERT INTO customers VALUES (7, 'Eta SA', 'Miami');
+INSERT INTO customers VALUES (8, 'Theta Group', 'Seattle');
+
+CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers(id), employee_id INTEGER REFERENCES employees(id), order_date TEXT, total REAL);
+INSERT INTO orders VALUES (1, 1, 2, '2023-01-15', 1500.00);
+INSERT INTO orders VALUES (2, 2, 5, '2023-02-20', 2300.00);
+INSERT INTO orders VALUES (3, 3, 3, '2023-03-10', 800.00);
+INSERT INTO orders VALUES (4, 1, 2, '2023-04-05', 3200.00);
+INSERT INTO orders VALUES (5, 4, 7, '2023-05-12', 450.00);
+INSERT INTO orders VALUES (6, 2, 5, '2023-06-18', 1800.00);
+INSERT INTO orders VALUES (7, 5, 1, '2023-07-22', 2750.00);
+INSERT INTO orders VALUES (8, 3, NULL, '2023-08-30', 950.00);
+INSERT INTO orders VALUES (9, 6, 8, '2023-09-14', 5200.00);
+INSERT INTO orders VALUES (10, 7, 4, '2023-10-01', 1200.00);
+
+CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT, category TEXT, price REAL);
+INSERT INTO products VALUES (1, 'Widget A', 'Tools', 10.00);
+INSERT INTO products VALUES (2, 'Widget B', 'Tools', 15.00);
+INSERT INTO products VALUES (3, 'Gadget X', 'Electronics', 25.00);
+INSERT INTO products VALUES (4, 'Gadget Y', 'Electronics', 35.00);
+INSERT INTO products VALUES (5, 'Accessory Z', 'Parts', 5.00);
+INSERT INTO products VALUES (6, 'Widget C', 'Tools', 12.00);
+INSERT INTO products VALUES (7, 'Gadget Z', 'Electronics', 50.00);
+INSERT INTO products VALUES (8, 'Component W', 'Parts', 8.00);
+
+CREATE TABLE order_items (order_id INTEGER REFERENCES orders(id), product_id INTEGER REFERENCES products(id), quantity INTEGER);
+INSERT INTO order_items VALUES (1, 1, 10);
+INSERT INTO order_items VALUES (1, 3, 5);
+INSERT INTO order_items VALUES (2, 2, 8);
+INSERT INTO order_items VALUES (2, 4, 4);
+INSERT INTO order_items VALUES (3, 1, 3);
+INSERT INTO order_items VALUES (4, 3, 12);
+INSERT INTO order_items VALUES (4, 5, 20);
+INSERT INTO order_items VALUES (5, 2, 2);
+INSERT INTO order_items VALUES (6, 4, 6);
+INSERT INTO order_items VALUES (7, 1, 15);
+INSERT INTO order_items VALUES (7, 3, 8);
+INSERT INTO order_items VALUES (8, 5, 10);
+INSERT INTO order_items VALUES (9, 6, 25);
+INSERT INTO order_items VALUES (9, 7, 10);
+INSERT INTO order_items VALUES (9, 8, 30);
+INSERT INTO order_items VALUES (10, 1, 5);
+INSERT INTO order_items VALUES (10, 4, 2);
+`;
+
+let db;
+
+function renderSchema() {
+  const el = document.getElementById('schema-tree');
+  el.innerHTML = schemaDef.map(t => {
+    const colsHtml = t.cols.map(c => {
+      let label = c.name;
+      const mods = [];
+      if (c.pk) mods.push('<span class="col-pk">PK</span>');
+      if (c.fk) mods.push(`<span class="col-fk">FK→${c.fk}</span>`);
+      mods.push(`<span class="col-type">${c.type}</span>`);
+      if (mods.length) label += ' ' + mods.join(' ');
+      return '<div>' + label + '</div>';
+    }).join('');
+    return `<div class="schema-table-wrap">
+      <h3 onclick="this.nextElementSibling.classList.toggle('hidden');this.querySelector('.arrow').classList.toggle('collapsed')">
+        <span class="arrow">▼</span> ${t.name}
+      </h3>
+      <div class="schema-table">${colsHtml}</div>
+    </div>`;
+  }).join('');
+}
+
+function updateStatus(text, cls) {
+  const s = document.getElementById('status');
+  s.textContent = text;
+  s.className = cls || '';
+}
+
+async function initDB() {
+  const sqlite3 = await sqlite3InitModule();
+  db = new sqlite3.oo1.DB(':memory:');
+  db.exec({ sql: ddl });
+  updateStatus('✓ Listo (' + sqlite3.version.libVersion + ')', 'ready');
+  document.getElementById('loading').classList.add('hidden');
+}
+
+const $ = id => document.getElementById(id);
+
+function escapeHtml(v) {
+  if (v === null || v === undefined) return '<span class="null-val">NULL</span>';
+  const s = String(v);
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function renderResults(columns, rows, sql) {
+  const info = $('result-info');
+  const tableEl = $('results-table');
+  const errorEl = $('error-display');
+  errorEl.style.display = 'none';
+
+  if (!columns || columns.length === 0) {
+    info.textContent = 'Consulta ejecutada. ' + (rows ? rows.length + ' fila(s) afectada(s).' : '');
+    tableEl.innerHTML = '';
+    return;
+  }
+
+  info.textContent = rows.length + ' fila(s) retornada(s)';
+
+  let html = '<table><thead><tr>';
+  for (const col of columns) {
+    html += '<th>' + escapeHtml(col) + '</th>';
+  }
+  html += '</tr></thead><tbody>';
+  for (const row of rows) {
+    html += '<tr>';
+    for (const col of columns) {
+      html += '<td>' + escapeHtml(row[col]) + '</td>';
+    }
+    html += '</tr>';
+  }
+  html += '</tbody></table>';
+  tableEl.innerHTML = html;
+}
+
+function showError(msg) {
+  const errorEl = $('error-display');
+  errorEl.textContent = msg;
+  errorEl.style.display = 'block';
+  $('results-table').innerHTML = '';
+  $('result-info').textContent = '';
+}
+
+async function runQuery(sql) {
+  const errorEl = $('error-display');
+  errorEl.style.display = 'none';
+
+  if (!sql.trim()) return;
+
+  try {
+    const trimmed = sql.trim().toUpperCase();
+    const isSelect = trimmed.startsWith('SELECT') || trimmed.startsWith('WITH') ||
+                     trimmed.startsWith('PRAGMA') || trimmed.startsWith('EXPLAIN');
+
+    if (isSelect) {
+      const rows = [];
+      db.exec({
+        sql: sql,
+        rowMode: 'object',
+        resultRows: rows
+      });
+      const columns = rows.length > 0 ? Object.keys(rows[0]) : [];
+      renderResults(columns, rows, sql);
+    } else {
+      db.exec({ sql: sql });
+      $('result-info').textContent = 'Consulta ejecutada correctamente.';
+      $('results-table').innerHTML = '';
+    }
+  } catch (e) {
+    showError(e.message);
+  }
+}
+
+$('btn-run').addEventListener('click', () => {
+  runQuery($('sql-editor').value);
+});
+
+$('sql-editor').addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+    e.preventDefault();
+    runQuery($('sql-editor').value);
+  }
+});
+
+$('btn-clear').addEventListener('click', () => {
+  $('sql-editor').value = '';
+  $('results-table').innerHTML = '';
+  $('result-info').textContent = '';
+  $('error-display').style.display = 'none';
+});
+
+document.querySelectorAll('.btn-example').forEach(btn => {
+  btn.addEventListener('click', () => {
+    $('sql-editor').value = btn.dataset.sql;
+    runQuery(btn.dataset.sql);
+  });
+});
+
+renderSchema();
+initDB().catch(e => {
+  updateStatus('Error: ' + e.message, 'error');
+  document.getElementById('loading').classList.add('hidden');
+});
+</script>
+</body>
+</html>

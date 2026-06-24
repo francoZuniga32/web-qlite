@@ -1,0 +1,14 @@
+{
+  "name": "web-qlite",
+  "version": "1.0.0",
+  "description": "SQLite Playground en el navegador con Astro",
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "astro": "^7.0.2"
+  }
+}
